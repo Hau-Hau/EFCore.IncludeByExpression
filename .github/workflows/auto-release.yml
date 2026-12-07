@@ -88,7 +88,8 @@ jobs:
           run: |
             echo "abstractions=${{ steps.has-changes-abstractions.outputs.result }}" >> $GITHUB_OUTPUT
               echo "lib110x=${{ steps.has-changes-lib-110x.outputs.result }}" >> $GITHUB_OUTPUT
-              echo "lib100x=${{ steps.has-changes-lib-100x.outputs.result }}" >> $GITHUB_OUTPUT  validate-abstractions:
+              echo "lib100x=${{ steps.has-changes-lib-100x.outputs.result }}" >> $GITHUB_OUTPUT
+  validate-abstractions:
     needs: [has-changes]
     if: needs.has-changes.outputs.abstractions == 'true'
     runs-on: ubuntu-latest
@@ -136,6 +137,8 @@ jobs:
 
   release-abstractions:
       needs: [test-abstractions]
+      permissions:
+        id-token: write  # enable GitHub OIDC token issuance for this job
       runs-on: ubuntu-latest
       steps:
         - uses: actions/checkout@v4
@@ -143,17 +146,22 @@ jobs:
         - uses: ./.github/actions/setup-git
           with:
             branch: release/EFCore.IncludeByExpression.Abstractions
+        # Get a short-lived NuGet API key
+        - name: NuGet login (OIDC → temp API key)
+          uses: NuGet/login@v1
+          id: login
+          with:
+            user: ${{ secrets.NUGET_USER }}
         - uses: ./.github/actions/deploy
           with:
             GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-            NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+            NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
             solution: ./EFCore.IncludeByExpression.sln
             project: EFCore.IncludeByExpression.Abstractions
             dry-run: ${{ inputs.dry-run }}
 
   tag-abstractions:
       needs: [release-abstractions]
-      if: needs.has-changes.outputs.abstractions == 'true'
       runs-on: ubuntu-latest
       permissions:
         contents: write
@@ -227,16 +235,24 @@ jobs:
   release-lib110x:
       needs: [test-lib110x]
       runs-on: ubuntu-latest
+      permissions:
+        id-token: write  # enable GitHub OIDC token issuance for this job
       steps:
         - uses: actions/checkout@v4
         - uses: ./.github/actions/setup-dotnet
         - uses: ./.github/actions/setup-git
           with:
             branch: release/EFCore.IncludeByExpression/11.0.x
+        # Get a short-lived NuGet API key
+        - name: NuGet login (OIDC → temp API key)
+          uses: NuGet/login@v1
+          id: login
+          with:
+            user: ${{ secrets.NUGET_USER }}
         - uses: ./.github/actions/deploy
           with:
             GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }})
-            NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+            NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
             solution: ./EFCore.IncludeByExpression.sln
             project: EFCore.IncludeByExpression
             dry-run: ${{ inputs.dry-run }}
@@ -316,16 +332,24 @@ jobs:
   release-lib100x:
       needs: [test-lib100x]
       runs-on: ubuntu-latest
+      permissions:
+        id-token: write  # enable GitHub OIDC token issuance for this job
       steps:
         - uses: actions/checkout@v4
         - uses: ./.github/actions/setup-dotnet
         - uses: ./.github/actions/setup-git
           with:
             branch: release/EFCore.IncludeByExpression/10.0.x
+        # Get a short-lived NuGet API key
+        - name: NuGet login (OIDC → temp API key)
+          uses: NuGet/login@v1
+          id: login
+          with:
+            user: ${{ secrets.NUGET_USER }}
         - uses: ./.github/actions/deploy
           with:
             GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }})
-            NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+            NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
             solution: ./EFCore.IncludeByExpression.sln
             project: EFCore.IncludeByExpression
             dry-run: ${{ inputs.dry-run }}
