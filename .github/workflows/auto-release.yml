@@ -58,9 +58,8 @@ jobs:
       runs-on: ubuntu-latest
       outputs:
         abstractions: ${{ steps.finalize.outputs.abstractions }}
+        lib110x: ${{ steps.finalize.outputs.lib110x }}
         lib100x: ${{ steps.finalize.outputs.lib100x }}
-        lib90x: ${{ steps.finalize.outputs.lib90x }}
-        lib80x: ${{ steps.finalize.outputs.lib80x }}
       steps:
         - uses: actions/checkout@v4
         - uses: ./.github/actions/setup-git
@@ -72,34 +71,24 @@ jobs:
             project: EFCore.IncludeByExpression.Abstractions
         - uses: ./.github/actions/setup-git
           with:
+            branch: release/EFCore.IncludeByExpression/11.0.x
+        - uses: ./.github/actions/has-changes
+          id: has-changes-lib-110x
+          with:
+            project: EFCore.IncludeByExpression
+        - uses: ./.github/actions/setup-git
+          with:
             branch: release/EFCore.IncludeByExpression/10.0.x
         - uses: ./.github/actions/has-changes
           id: has-changes-lib-100x
-          with:
-            project: EFCore.IncludeByExpression
-        - uses: ./.github/actions/setup-git
-          with:
-            branch: release/EFCore.IncludeByExpression/9.0.x
-        - uses: ./.github/actions/has-changes
-          id: has-changes-lib-90x
-          with:
-            project: EFCore.IncludeByExpression
-        - uses: ./.github/actions/setup-git
-          with:
-            branch: release/EFCore.IncludeByExpression/8.0.x
-        - uses: ./.github/actions/has-changes
-          id: has-changes-lib-80x
           with:
             project: EFCore.IncludeByExpression
         - name: Finalize
           id: finalize
           run: |
             echo "abstractions=${{ steps.has-changes-abstractions.outputs.result }}" >> $GITHUB_OUTPUT
-              echo "lib100x=${{ steps.has-changes-lib-100x.outputs.result }}" >> $GITHUB_OUTPUT
-              echo "lib90x=${{ steps.has-changes-lib-90x.outputs.result }}" >> $GITHUB_OUTPUT
-              echo "lib80x=${{ steps.has-changes-lib-80x.outputs.result }}" >> $GITHUB_OUTPUT
-
-  validate-abstractions:
+              echo "lib110x=${{ steps.has-changes-lib-110x.outputs.result }}" >> $GITHUB_OUTPUT
+              echo "lib100x=${{ steps.has-changes-lib-100x.outputs.result }}" >> $GITHUB_OUTPUT  validate-abstractions:
     needs: [has-changes]
     if: needs.has-changes.outputs.abstractions == 'true'
     runs-on: ubuntu-latest
@@ -118,7 +107,7 @@ jobs:
           version_of_last_release=$(git tag -l "EncryptedConfigValue.Abstractions/*" | sort -V | tail -n 1 | sed 's/EncryptedConfigValue.Abstractions\///')
           if [[ "$version" == "$version_of_last_release" ]]; then
             echo "Current version of EncryptedConfigValue.Abstractions is same as version of last release."
-            echo "result=false" >> $GITHUB_OUTPUT
+            echo "result=false" >> 
             exit 0
           fi
 
@@ -164,6 +153,7 @@ jobs:
 
   tag-abstractions:
       needs: [release-abstractions]
+      if: needs.has-changes.outputs.abstractions == 'true'
       runs-on: ubuntu-latest
       permissions:
         contents: write
@@ -187,8 +177,96 @@ jobs:
               git push origin tag "EFCore.IncludeByExpression.Abstractions/$version"
             fi
           env:
-            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  
+  validate-lib110x:
+    needs: [has-changes]
+    if: needs.has-changes.outputs.lib110x == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.validate.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-dotnet
+      - uses: ./.github/actions/setup-git
+        with:
+          branch: release/EFCore.IncludeByExpression/11.0.x
+      - name: Validate
+        id: validate
+        run: |
+          version=$(sed -n 's:.*<PackageVersion>\(.*\)</PackageVersion>.*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
+          version_of_last_release=$(git tag -l "EFCore.IncludeByExpression/11.0*" | sort -V | tail -n 1 | sed 's/EFCore.IncludeByExpression\///')
+          if [[ "$version" == "$version_of_last_release" ]]; then
+            echo "Current version is same as version of last release."
+            echo "result=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
 
+          if [[ "$(printf '%s\n' "$version" "$version_of_last_release" | sort -V | tail -n 1 | xargs)" != "$version" ]]; then
+            echo "Current version is lower than or equal to the version of the last release."
+            echo "result=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "result=true" >> $GITHUB_OUTPUT
+
+  test-lib110x:
+    needs: [validate-lib110x]
+    if: needs.validate-lib110x.outputs.result == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-dotnet
+      - uses: ./.github/actions/setup-git
+        with:
+          branch: release/EFCore.IncludeByExpression/11.0.x
+      - name: Build
+        run: dotnet build . --configuration Debug
+      - name: Test
+        run: dotnet test --no-restore --verbosity normal
+
+  release-lib110x:
+      needs: [test-lib110x]
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+        - uses: ./.github/actions/setup-dotnet
+        - uses: ./.github/actions/setup-git
+          with:
+            branch: release/EFCore.IncludeByExpression/11.0.x
+        - uses: ./.github/actions/deploy
+          with:
+            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }})
+            NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+            solution: ./EFCore.IncludeByExpression.sln
+            project: EFCore.IncludeByExpression
+            dry-run: ${{ inputs.dry-run }}
+
+  tag-lib110x:
+      needs: [release-lib110x]
+      runs-on: ubuntu-latest
+      permissions:
+        contents: write
+      steps:
+        - uses: actions/checkout@v4
+        - uses: ./.github/actions/setup-dotnet
+        - uses: ./.github/actions/setup-git
+          with:
+            branch: release/EFCore.IncludeByExpression/11.0.x
+        - name: Tag
+          shell: bash
+          run: |
+            version=$(sed -n 's:.*<PackageVersion>\(.*\)</PackageVersion>.*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
+            hash=$(sed -n 's:.*commit="\([^"]*\)".*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
+  
+            if [[ "${{ inputs.dry-run }}" == "true" ]]; then
+              echo "git tag -a \"EFCore.IncludeByExpression/$version\" -m \"EFCore.IncludeByExpression v$version\" $hash"
+              echo "git push origin tag \"EFCore.IncludeByExpression/$version\""
+            else
+              git tag -a "EFCore.IncludeByExpression/$version" -m "EFCore.IncludeByExpression v$version" $hash
+              git push origin tag "EFCore.IncludeByExpression/$version"
+            fi
+          env:
+            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  
   validate-lib100x:
     needs: [has-changes]
     if: needs.has-changes.outputs.lib100x == 'true'
@@ -269,187 +347,6 @@ jobs:
             version=$(sed -n 's:.*<PackageVersion>\(.*\)</PackageVersion>.*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
             hash=$(sed -n 's:.*commit="\([^"]*\)".*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
   
-            if [[ "${{ inputs.dry-run }}" == "true" ]]; then
-              echo "git tag -a \"EFCore.IncludeByExpression/$version\" -m \"EFCore.IncludeByExpression v$version\" $hash"
-              echo "git push origin tag \"EFCore.IncludeByExpression/$version\""
-            else
-              git tag -a "EFCore.IncludeByExpression/$version" -m "EFCore.IncludeByExpression v$version" $hash
-              git push origin tag "EFCore.IncludeByExpression/$version"
-            fi
-          env:
-            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  validate-lib90x:
-    needs: [has-changes]
-    if: needs.has-changes.outputs.lib90x == 'true'
-    runs-on: ubuntu-latest
-    outputs:
-      result: ${{ steps.validate.outputs.result }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-dotnet
-      - uses: ./.github/actions/setup-git
-        with:
-          branch: release/EFCore.IncludeByExpression/9.0.x
-      - name: Validate
-        id: validate
-        run: |
-          version=$(sed -n 's:.*<PackageVersion>\(.*\)</PackageVersion>.*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
-          version_of_last_release=$(git tag -l "EFCore.IncludeByExpression/9.0*" | sort -V | tail -n 1 | sed 's/EFCore.IncludeByExpression\///')
-          if [[ "$version" == "$version_of_last_release" ]]; then
-            echo "Current version is same as version of last release."
-            echo "result=false" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          if [[ "$(printf '%s\n' "$version" "$version_of_last_release" | sort -V | tail -n 1 | xargs)" != "$version" ]]; then
-            echo "Current version is lower than or equal to the version of the last release."
-            echo "result=false" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          echo "result=true" >> $GITHUB_OUTPUT
-
-  test-lib90x:
-    needs: [validate-lib90x]
-    if: needs.validate-lib90x.outputs.result == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-dotnet
-      - uses: ./.github/actions/setup-git
-        with:
-          branch: release/EFCore.IncludeByExpression/9.0.x
-      - name: Build
-        run: dotnet build . --configuration Debug
-      - name: Test
-        run: dotnet test --no-restore --verbosity normal
-
-  release-lib90x:
-      needs: [test-lib90x]
-      runs-on: ubuntu-latest
-      steps:
-        - uses: actions/checkout@v4
-        - uses: ./.github/actions/setup-dotnet
-        - uses: ./.github/actions/setup-git
-          with:
-            branch: release/EFCore.IncludeByExpression/9.0.x
-        - uses: ./.github/actions/deploy
-          with:
-            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }})
-            NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-            solution: ./EFCore.IncludeByExpression.sln
-            project: EFCore.IncludeByExpression
-            dry-run: ${{ inputs.dry-run }}
-
-  tag-lib90x:
-      needs: [release-lib90x]
-      runs-on: ubuntu-latest
-      permissions:
-        contents: write
-      steps:
-        - uses: actions/checkout@v4
-        - uses: ./.github/actions/setup-dotnet
-        - uses: ./.github/actions/setup-git
-          with:
-            branch: release/EFCore.IncludeByExpression/9.0.x
-        - name: Tag
-          shell: bash
-          run: |
-            version=$(sed -n 's:.*<PackageVersion>\(.*\)</PackageVersion>.*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
-            hash=$(sed -n 's:.*commit="\([^"]*\)".*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
-
-            if [[ "${{ inputs.dry-run }}" == "true" ]]; then
-              echo "git tag -a \"EFCore.IncludeByExpression/$version\" -m \"EFCore.IncludeByExpression v$version\" $hash"
-              echo "git push origin tag \"EFCore.IncludeByExpression/$version\""
-            else
-              git tag -a "EFCore.IncludeByExpression/$version" -m "EFCore.IncludeByExpression v$version" $hash
-              git push origin tag "EFCore.IncludeByExpression/$version"
-            fi
-          env:
-            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  validate-lib80x:
-    needs: [has-changes]
-    if: needs.has-changes.outputs.lib80x == 'true'
-    runs-on: ubuntu-latest
-    outputs:
-      result: ${{ steps.validate.outputs.result }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-dotnet
-      - uses: ./.github/actions/setup-git
-        with:
-          branch: release/EFCore.IncludeByExpression/8.0.x
-      - name: Validate
-        id: validate
-        run: |
-          version=$(sed -n 's:.*<PackageVersion>\(.*\)</PackageVersion>.*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
-          version_of_last_release=$(git tag -l "EFCore.IncludeByExpression/8.0*" | sort -V | tail -n 1 | sed 's/EFCore.IncludeByExpression\///')
-          if [[ "$version" == "$version_of_last_release" ]]; then
-            echo "Current version is same as version of last release."
-            echo "result=false" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          if [[ "$(printf '%s\n' "$version" "$version_of_last_release" | sort -V | tail -n 1 | xargs)" != "$version" ]]; then
-            echo "Current version is lower than or equal to the version of the last release."
-            echo "result=false" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          echo "result=true" >> $GITHUB_OUTPUT
-
-
-  test-lib80x:
-    needs: [validate-lib80x]
-    if: needs.validate-lib80x.outputs.result == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-dotnet
-      - uses: ./.github/actions/setup-git
-        with:
-          branch: release/EFCore.IncludeByExpression/9.0.x
-      - name: Build
-        run: dotnet build . --configuration Debug
-      - name: Test
-        run: dotnet test --no-restore --verbosity normal
-
-  release-lib80x:
-      needs: [test-lib80x]
-      runs-on: ubuntu-latest
-      steps:
-        - uses: actions/checkout@v4
-        - uses: ./.github/actions/setup-dotnet
-        - uses: ./.github/actions/setup-git
-          with:
-            branch: release/EFCore.IncludeByExpression/8.0.x
-        - uses: ./.github/actions/deploy
-          with:
-            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }})
-            NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-            solution: ./EFCore.IncludeByExpression.sln
-            project: EFCore.IncludeByExpression
-            dry-run: ${{ inputs.dry-run }}
-
-  tag-lib80x:
-      needs: [release-lib80x]
-      runs-on: ubuntu-latest
-      permissions:
-        contents: write
-      steps:
-        - uses: actions/checkout@v4
-        - uses: ./.github/actions/setup-dotnet
-        - uses: ./.github/actions/setup-git
-          with:
-            branch: release/EFCore.IncludeByExpression/8.0.x
-        - name: Tag
-          shell: bash
-          run: |
-            version=$(sed -n 's:.*<PackageVersion>\(.*\)</PackageVersion>.*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
-            hash=$(sed -n 's:.*commit="\([^"]*\)".*:\1:p' ./EFCore.IncludeByExpression/EFCore.IncludeByExpression.csproj)
-
             if [[ "${{ inputs.dry-run }}" == "true" ]]; then
               echo "git tag -a \"EFCore.IncludeByExpression/$version\" -m \"EFCore.IncludeByExpression v$version\" $hash"
               echo "git push origin tag \"EFCore.IncludeByExpression/$version\""
