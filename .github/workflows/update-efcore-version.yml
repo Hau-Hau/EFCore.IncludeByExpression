@@ -328,8 +328,9 @@ jobs:
       - name: Regenerate auto-release.yml workflow
         shell: pwsh
         run: |
+          $SECRETS_NUGET_USER = "$%{{ secrets.NUGET_USER }}" -replace '%', ''
           $SECRETS_GITHUB_TOKEN = "$%{{ secrets.GITHUB_TOKEN }}" -replace '%', ''
-          $SECRETS_NUGET_API_KEY = "$%{{ secrets.NUGET_API_KEY }}" -replace '%', ''
+          $SECRETS_NUGET_API_KEY = "$%{{ steps.login.outputs.NUGET_API_KEY }}" -replace '%', ''
           $INPUTS_DRY_RUN = "$%{{ inputs.dry-run }}" -replace '%', ''
           $STEPS_VALIDATE_OUTPUTS_RESULT = "$%{{ steps.validate.outputs.result }}" -replace '%', ''
           $GITHUB_EVENT_NAME = "$%{{ github.event_name }}" -replace '%', ''
@@ -455,6 +456,7 @@ jobs:
           }
 
           $document += @"
+
             validate-abstractions:
               needs: [has-changes]
               if: needs.has-changes.outputs.abstractions == 'true'
@@ -504,12 +506,20 @@ jobs:
             release-abstractions:
                 needs: [test-abstractions]
                 runs-on: ubuntu-latest
+                permissions:
+                        id-token: write  # enable GitHub OIDC token issuance for this job
                 steps:
                   - uses: actions/checkout@v4
                   - uses: ./.github/actions/setup-dotnet
                   - uses: ./.github/actions/setup-git
                     with:
                       branch: release/EFCore.IncludeByExpression.Abstractions
+                  # Get a short-lived NuGet API key
+                  - name: NuGet login (OIDC → temp API key)
+                    uses: NuGet/login@v1
+                    id: login
+                    with:
+                      user: $($SECRETS_NUGET_USER)
                   - uses: ./.github/actions/deploy
                     with:
                       GITHUB_TOKEN: $($SECRETS_GITHUB_TOKEN)
@@ -520,7 +530,6 @@ jobs:
 
             tag-abstractions:
                 needs: [release-abstractions]
-                if: needs.has-changes.outputs.abstractions == 'true'
                 runs-on: ubuntu-latest
                 permissions:
                   contents: write
@@ -601,15 +610,23 @@ jobs:
             release-lib$($versionKey):
                 needs: [test-lib$($versionKey)]
                 runs-on: ubuntu-latest
+                permissions:
+                        id-token: write  # enable GitHub OIDC token issuance for this job
                 steps:
                   - uses: actions/checkout@v4
                   - uses: ./.github/actions/setup-dotnet
                   - uses: ./.github/actions/setup-git
                     with:
                       branch: release/EFCore.IncludeByExpression/$libVersion
+                  # Get a short-lived NuGet API key
+                  - name: NuGet login (OIDC → temp API key)
+                    uses: NuGet/login@v1
+                    id: login
+                    with:
+                      user: $($SECRETS_NUGET_USER)
                   - uses: ./.github/actions/deploy
                     with:
-                      GITHUB_TOKEN: $($SECRETS_GITHUB_TOKEN))
+                      GITHUB_TOKEN: $($SECRETS_GITHUB_TOKEN)
                       NUGET_API_KEY: $($SECRETS_NUGET_API_KEY)
                       solution: ./EFCore.IncludeByExpression.sln
                       project: EFCore.IncludeByExpression
