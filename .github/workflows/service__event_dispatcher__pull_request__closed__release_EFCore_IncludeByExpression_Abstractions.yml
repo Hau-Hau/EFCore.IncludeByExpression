@@ -4,9 +4,7 @@ on:
   pull_request:
     types: [closed]
     branches: 
-      - release/EFCore.IncludeByExpression/10.0.x
-      - release/EFCore.IncludeByExpression/9.0.x
-      - release/EFCore.IncludeByExpression/8.0.x
+      - EFCore.IncludeByExpression.Abstractions
 
 jobs:
   mark:
