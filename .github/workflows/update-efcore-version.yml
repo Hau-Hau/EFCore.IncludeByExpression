@@ -252,11 +252,53 @@ jobs:
           $filePath = "./.github/workflows/release-lib.yml"
           $libVersions = @("${{ needs.init.outputs.active-entityframeworkcore-versions }}" -split ',') | ForEach-Object { ($_ -replace '\d+$', 'x') }
           $newOptions = @($libVersions | ForEach-Object { "release/EFCore.IncludeByExpression/$($_)" })
-          $yamlContent = Get-Content $filePath -Raw
-          $optionsPattern = '(?ms)(branch:\s+required:\s+true\s+type:\s+choice\s+options:)(\s+- [^\n]+)+(?=\s+\w+:|\s*$)'
-          $replacement = "`$1$newOptionsString"
-          $updatedContent = $yamlContent -replace $optionsPattern, $replacement
-          $updatedContent | Set-Content -Path $filePath -NoNewline
+          $lines = [System.Collections.Generic.List[string]](Get-Content $filePath)
+          
+          # Find the "options:" line that belongs to the "branch" input block.
+          # Strategy: find a line matching "options:" (optionally with content), then verify
+          # the nearest preceding key at lesser indent is "branch:".
+          $optionsIdx = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+              if ($lines[$i] -match '^(\s*)options:\s*(.*)$') {
+                  $optIndent = $Matches[1].Length
+                  # walk upward to find the owning key at lower indent
+                  for ($j = $i - 1; $j -ge 0; $j--) {
+                      if ($lines[$j] -match '^(\s*)([A-Za-z0-9_\-]+):') {
+                          if ($Matches[1].Length -lt $optIndent) {
+                              if ($Matches[2] -eq 'branch') { $optionsIdx = $i }
+                              break
+                          }
+                      }
+                  }
+                  if ($optionsIdx -ge 0) { break }
+              }
+          }
+          
+          if ($optionsIdx -lt 0) { throw "Could not find 'options:' under 'branch:' input." }
+          
+          $optionsIndent = ([regex]::Match($lines[$optionsIdx], '^(\s*)')).Groups[1].Value.Length
+          $itemIndent    = ' ' * ($optionsIndent + 2)
+          
+          # Remove any existing list items that follow, indented deeper than options:
+          $remove = 0
+          for ($k = $optionsIdx + 1; $k -lt $lines.Count; $k++) {
+              if ($lines[$k] -match '^(\s*)-') {
+                  if ($Matches[1].Length -gt $optionsIndent) { $remove++; continue }
+              }
+              break
+          }
+          if ($remove -gt 0) { $lines.RemoveRange($optionsIdx + 1, $remove) }
+          
+          # Build new content
+          if ($newOptions.Count -gt 0) {
+              $lines[$optionsIdx] = (' ' * $optionsIndent) + 'options:'
+              $insert = @($newOptions | ForEach-Object { "$itemIndent- $_" })
+              $lines.InsertRange($optionsIdx + 1, [string[]]$insert)
+          } else {
+              $lines[$optionsIdx] = (' ' * $optionsIndent) + 'options: []'
+          }
+          
+          $lines -join "`n" | Set-Content -Path $filePath -NoNewline
       - name: Update coverage.yml workflow
         shell: pwsh
         run: |
