@@ -27,7 +27,7 @@ jobs:
         id: active-dotnet-version
         shell: pwsh
         run: |
-          $activeVersions = ((((Invoke-WebRequest -Uri "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json" -UseBasicParsing | ConvertFrom-Json)."releases-index" | Where-Object { $_."product" -eq ".NET" -and $_."support-phase" -eq "active" | Sort-Object -Property channel-version -Descending } | Select -Property channel-version)."channel-version") -split "," | ForEach-Object { "net$_" }) -join ","
+          $activeVersions = ((((Invoke-WebRequest -Uri "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json" -UseBasicParsing | ConvertFrom-Json)."releases-index" | Where-Object { $_."product" -eq ".NET" -and ($_."support-phase" -eq "active" -or $_."support-phase" -eq "maintenance") | Sort-Object -Property channel-version -Descending } | Select -Property channel-version)."channel-version") -split "," | ForEach-Object { "net$_" }) -join ","
           if ([string]::IsNullOrWhitespace($activeVersions)) {
             exit 1
           }
@@ -252,11 +252,53 @@ jobs:
           $filePath = "./.github/workflows/release-lib.yml"
           $libVersions = @("${{ needs.init.outputs.active-entityframeworkcore-versions }}" -split ',') | ForEach-Object { ($_ -replace '\d+$', 'x') }
           $newOptions = @($libVersions | ForEach-Object { "release/EFCore.IncludeByExpression/$($_)" })
-          $yamlContent = Get-Content $filePath -Raw
-          $optionsPattern = '(?ms)(branch:\s+required:\s+true\s+type:\s+choice\s+options:)(\s+- [^\n]+)+(?=\s+\w+:|\s*$)'
-          $replacement = "`$1$newOptionsString"
-          $updatedContent = $yamlContent -replace $optionsPattern, $replacement
-          $updatedContent | Set-Content -Path $filePath -NoNewline
+          $lines = [System.Collections.Generic.List[string]](Get-Content $filePath)
+          
+          # Find the "options:" line that belongs to the "branch" input block.
+          # Strategy: find a line matching "options:" (optionally with content), then verify
+          # the nearest preceding key at lesser indent is "branch:".
+          $optionsIdx = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+              if ($lines[$i] -match '^(\s*)options:\s*(.*)$') {
+                  $optIndent = $Matches[1].Length
+                  # walk upward to find the owning key at lower indent
+                  for ($j = $i - 1; $j -ge 0; $j--) {
+                      if ($lines[$j] -match '^(\s*)([A-Za-z0-9_\-]+):') {
+                          if ($Matches[1].Length -lt $optIndent) {
+                              if ($Matches[2] -eq 'branch') { $optionsIdx = $i }
+                              break
+                          }
+                      }
+                  }
+                  if ($optionsIdx -ge 0) { break }
+              }
+          }
+          
+          if ($optionsIdx -lt 0) { throw "Could not find 'options:' under 'branch:' input." }
+          
+          $optionsIndent = ([regex]::Match($lines[$optionsIdx], '^(\s*)')).Groups[1].Value.Length
+          $itemIndent    = ' ' * ($optionsIndent + 2)
+          
+          # Remove any existing list items that follow, indented deeper than options:
+          $remove = 0
+          for ($k = $optionsIdx + 1; $k -lt $lines.Count; $k++) {
+              if ($lines[$k] -match '^(\s*)-') {
+                  if ($Matches[1].Length -gt $optionsIndent) { $remove++; continue }
+              }
+              break
+          }
+          if ($remove -gt 0) { $lines.RemoveRange($optionsIdx + 1, $remove) }
+          
+          # Build new content
+          if ($newOptions.Count -gt 0) {
+              $lines[$optionsIdx] = (' ' * $optionsIndent) + 'options:'
+              $insert = @($newOptions | ForEach-Object { "$itemIndent- $_" })
+              $lines.InsertRange($optionsIdx + 1, [string[]]$insert)
+          } else {
+              $lines[$optionsIdx] = (' ' * $optionsIndent) + 'options: []'
+          }
+          
+          $lines -join "`n" | Set-Content -Path $filePath -NoNewline
       - name: Update coverage.yml workflow
         shell: pwsh
         run: |
@@ -328,8 +370,9 @@ jobs:
       - name: Regenerate auto-release.yml workflow
         shell: pwsh
         run: |
+          $SECRETS_NUGET_USER = "$%{{ secrets.NUGET_USER }}" -replace '%', ''
           $SECRETS_GITHUB_TOKEN = "$%{{ secrets.GITHUB_TOKEN }}" -replace '%', ''
-          $SECRETS_NUGET_API_KEY = "$%{{ secrets.NUGET_API_KEY }}" -replace '%', ''
+          $SECRETS_NUGET_API_KEY = "$%{{ steps.login.outputs.NUGET_API_KEY }}" -replace '%', ''
           $INPUTS_DRY_RUN = "$%{{ inputs.dry-run }}" -replace '%', ''
           $STEPS_VALIDATE_OUTPUTS_RESULT = "$%{{ steps.validate.outputs.result }}" -replace '%', ''
           $GITHUB_EVENT_NAME = "$%{{ github.event_name }}" -replace '%', ''
@@ -455,6 +498,7 @@ jobs:
           }
 
           $document += @"
+
             validate-abstractions:
               needs: [has-changes]
               if: needs.has-changes.outputs.abstractions == 'true'
@@ -504,12 +548,20 @@ jobs:
             release-abstractions:
                 needs: [test-abstractions]
                 runs-on: ubuntu-latest
+                permissions:
+                        id-token: write  # enable GitHub OIDC token issuance for this job
                 steps:
                   - uses: actions/checkout@v4
                   - uses: ./.github/actions/setup-dotnet
                   - uses: ./.github/actions/setup-git
                     with:
                       branch: release/EFCore.IncludeByExpression.Abstractions
+                  # Get a short-lived NuGet API key
+                  - name: NuGet login (OIDC → temp API key)
+                    uses: NuGet/login@v1
+                    id: login
+                    with:
+                      user: $($SECRETS_NUGET_USER)
                   - uses: ./.github/actions/deploy
                     with:
                       GITHUB_TOKEN: $($SECRETS_GITHUB_TOKEN)
@@ -520,7 +572,6 @@ jobs:
 
             tag-abstractions:
                 needs: [release-abstractions]
-                if: needs.has-changes.outputs.abstractions == 'true'
                 runs-on: ubuntu-latest
                 permissions:
                   contents: write
@@ -601,15 +652,23 @@ jobs:
             release-lib$($versionKey):
                 needs: [test-lib$($versionKey)]
                 runs-on: ubuntu-latest
+                permissions:
+                        id-token: write  # enable GitHub OIDC token issuance for this job
                 steps:
                   - uses: actions/checkout@v4
                   - uses: ./.github/actions/setup-dotnet
                   - uses: ./.github/actions/setup-git
                     with:
                       branch: release/EFCore.IncludeByExpression/$libVersion
+                  # Get a short-lived NuGet API key
+                  - name: NuGet login (OIDC → temp API key)
+                    uses: NuGet/login@v1
+                    id: login
+                    with:
+                      user: $($SECRETS_NUGET_USER)
                   - uses: ./.github/actions/deploy
                     with:
-                      GITHUB_TOKEN: $($SECRETS_GITHUB_TOKEN))
+                      GITHUB_TOKEN: $($SECRETS_GITHUB_TOKEN)
                       NUGET_API_KEY: $($SECRETS_NUGET_API_KEY)
                       solution: ./EFCore.IncludeByExpression.sln
                       project: EFCore.IncludeByExpression

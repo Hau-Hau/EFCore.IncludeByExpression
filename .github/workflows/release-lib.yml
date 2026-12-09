@@ -8,9 +8,8 @@ on:
         required: true
         type: choice
         options:
-          - release/EFCore.IncludeByExpression/10.0.x
-          - release/EFCore.IncludeByExpression/9.0.x
-          - release/EFCore.IncludeByExpression/8.0.x
+          - release/EFCore.IncludeByExpression/net11.x
+          - release/EFCore.IncludeByExpression/net10.x
       dry-run:
         required: true
         type: boolean
